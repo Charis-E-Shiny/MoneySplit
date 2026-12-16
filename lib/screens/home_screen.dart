@@ -86,12 +86,13 @@ class HomeScreen extends StatelessWidget {
                       _stat(Icons.savings_outlined, inr(saved), 'Total Savings'),
                     ]),
                     const SizedBox(height: 18),
+                    const _PhoneBanner(),
                     Row(children: [
-                      Expanded(child: PrimaryButton(label: 'Create Group', onPressed: () => showCreateGroupSheet(context))),
+                      Expanded(child: PrimaryButton(label: 'New Group', onPressed: () => showCreateGroupSheet(context))),
                       const SizedBox(width: 12),
-                      Expanded(child: OutlineBtn(label: 'Join Group', onPressed: () => showJoinGroupSheet(context))),
+                      Expanded(child: OutlineBtn(label: 'Join with Code', onPressed: () => showJoinGroupSheet(context))),
                     ]),
-                    sectionTitle('Your Groups'),
+                    sectionTitle('Chats'),
                     if (snap.connectionState == ConnectionState.waiting)
                       const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator(color: PV.navy)))
                     else if (groups.isEmpty)
@@ -99,39 +100,71 @@ class HomeScreen extends StatelessWidget {
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('No groups yet', style: hs(16)),
                           const SizedBox(height: 4),
-                          Text('Create a group for your trip, flat or dinner, or join one with an invite code.', style: bs(13, c: PV.muted)),
+                          Text('Tap New Group to pick friends from your contacts, like on WhatsApp, or join one with an invite code.',
+                              style: bs(13, c: PV.muted)),
                         ]),
                       )
                     else
-                      for (final g in groups)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: PvCard(
-                            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupScreen(groupId: g.id))),
-                            child: Row(children: [
-                              IconBox(groupIcon(g.category), size: 54),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(g.name, style: hs(16), maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  Text('${g.memberIds.length} Members', style: bs(12, c: PV.muted)),
-                                ]),
-                              ),
-                              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                                Text(inr(g.balance), style: hs(17)),
-                                Row(children: [
-                                  const Icon(Icons.trending_up, size: 13, color: PV.green),
-                                  const SizedBox(width: 3),
-                                  Text('Saved ${inr(g.saved)}', style: bs(11, w: FontWeight.w600, c: PV.green)),
-                                ]),
-                              ]),
-                            ]),
-                          ),
-                        ),
+                      PvCard(
+                        padding: EdgeInsets.zero,
+                        child: Column(children: [
+                          for (var i = 0; i < groups.length; i++) ...[
+                            if (i > 0) const Divider(height: 1, indent: 82),
+                            _chatRow(context, groups[i], uid),
+                          ],
+                        ]),
+                      ),
                   ]),
           ),
         );
       },
+    );
+  }
+
+  static String _when(DateTime d) {
+    final now = DateTime.now();
+    bool same(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+    if (same(d, now)) {
+      final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+      return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour >= 12 ? 'pm' : 'am'}';
+    }
+    if (same(d, now.subtract(const Duration(days: 1)))) return 'Yesterday';
+    return '${d.day} ${monthName(d.month)}';
+  }
+
+  Widget _chatRow(BuildContext context, Group g, String uid) {
+    final unread = g.unreadFor(uid);
+    final who = g.lastSenderId == uid ? 'You' : g.lastSenderName.split(' ').first;
+    final preview = g.lastText.isEmpty ? '${g.memberIds.length} members · ${inr(g.balance)} in pool' : (who.isEmpty ? g.lastText : '$who: ${g.lastText}');
+    return InkWell(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => GroupScreen(groupId: g.id))),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Row(children: [
+          IconBox(groupIcon(g.category), size: 52),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(g.name, style: hs(16), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Text(_when(g.activityAt), style: bs(11, w: unread ? FontWeight.w700 : FontWeight.w400, c: unread ? PV.green : PV.muted)),
+              ]),
+              const SizedBox(height: 3),
+              Row(children: [
+                Expanded(
+                  child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: bs(13, w: unread ? FontWeight.w600 : FontWeight.w400, c: unread ? PV.ink : PV.muted)),
+                ),
+                if (unread) ...[
+                  const SizedBox(width: 8),
+                  Container(width: 10, height: 10, decoration: const BoxDecoration(color: PV.green, shape: BoxShape.circle)),
+                ] else
+                  Text(inr(g.balance), style: bs(12, w: FontWeight.w600, c: PV.muted)),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -147,5 +180,36 @@ class HomeScreen extends StatelessWidget {
             Text(label, style: bs(10, w: FontWeight.w600, c: PV.muted)),
           ]),
         ),
+      );
+}
+
+/// Asks for the user's number once, so friends can find them from contacts.
+class _PhoneBanner extends StatelessWidget {
+  const _PhoneBanner();
+  @override
+  Widget build(BuildContext context) => StreamBuilder<String>(
+        stream: Db.myPhone(),
+        builder: (context, snap) {
+          if (!snap.hasData || snap.data!.isNotEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: PvCard(
+              color: PV.mint,
+              borderColor: Colors.transparent,
+              onTap: () => showPhoneSheet(context),
+              child: Row(children: [
+                const Icon(Icons.contacts_outlined, color: PV.green),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Verify your mobile number', style: hs(14)),
+                    Text('So friends can find you and add you to groups.', style: bs(12, c: PV.muted)),
+                  ]),
+                ),
+                const Icon(Icons.chevron_right, color: PV.green),
+              ]),
+            ),
+          );
+        },
       );
 }

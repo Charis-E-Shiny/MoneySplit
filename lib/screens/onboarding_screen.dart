@@ -14,9 +14,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   int _page = 0;
 
   static const _pages = [
-    ('Pool Your Resources', 'Create shared wallets for trips, events, or daily expenses. One place for all group funds.', Icons.account_balance_wallet_outlined),
-    ('Optimize Every Payment', 'We compare gift cards, bank cards and UPI offers so your group always pays the least.', Icons.auto_awesome),
-    ('Decide Together', 'Every payment goes to a group vote first. Full transparency, no awkward follow-ups.', Icons.how_to_vote_outlined),
+    ('Pool Your Resources', 'Create shared wallets for trips, events, or daily expenses. One place for all group funds.', 'assets/images/onboarding_pool.jpg', Alignment(0, 0.3)),
+    ('Optimize Every Payment', 'We compare gift cards, bank cards and UPI offers so your group always pays the least.', 'assets/images/onboarding_optimize.jpg', Alignment(0, 0.5)),
+    ('Decide Together', 'Every payment goes to a group vote first. Full transparency, no awkward follow-ups.', 'assets/images/onboarding_decide.jpg', Alignment(0.1, 0)),
   ];
 
   @override
@@ -51,15 +51,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     child: Column(children: [
                       const SizedBox(height: 20),
                       Expanded(
-                        child: Container(
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(28),
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft, end: Alignment.bottomRight,
-                              colors: [Color(0xFF3B4B66), PV.navy]),
-                          ),
-                          child: Center(child: Icon(p.$3, size: 110, color: Colors.white.withOpacity(0.92))),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(28),
+                          child: Image.asset(p.$3, width: double.infinity, height: double.infinity, fit: BoxFit.cover, alignment: p.$4, semanticLabel: p.$1),
                         ),
                       ),
                       const SizedBox(height: 24),

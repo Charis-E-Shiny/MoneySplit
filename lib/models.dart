@@ -23,12 +23,27 @@ class Group {
   final List<String> memberIds;
   final List<Member> members;
   final DateTime createdAt;
+  // chat preview
+  final String lastText, lastSenderId, lastSenderName;
+  final DateTime? lastAt;
+  final Map<String, DateTime> reads; // uid -> when they last opened the chat
 
   const Group({
     required this.id, required this.name, required this.category, required this.adminId,
     required this.inviteCode, required this.budgetLimit, required this.spent, required this.saved,
     required this.pendingAmount, required this.memberIds, required this.members, required this.createdAt,
+    this.lastText = '', this.lastSenderId = '', this.lastSenderName = '', this.lastAt, this.reads = const {},
   });
+
+  /// Time used to order the chat list (last activity, else creation).
+  DateTime get activityAt => lastAt ?? createdAt;
+
+  bool unreadFor(String uid) {
+    final at = lastAt;
+    if (at == null || lastSenderId == uid) return false;
+    final r = reads[uid];
+    return r == null || r.isBefore(at);
+  }
 
   double get contributed => members.fold(0.0, (a, m) => a + m.contributed);
   double get balance => contributed - spent;
@@ -68,6 +83,39 @@ class Group {
       pendingAmount: _n(m['pendingAmount']),
       memberIds: List<String>.from((m['memberIds'] as List?) ?? const []),
       members: members,
+      createdAt: _t(m['createdAt']),
+      lastText: (m['lastText'] ?? '').toString(),
+      lastSenderId: (m['lastSenderId'] ?? '').toString(),
+      lastSenderName: (m['lastSenderName'] ?? '').toString(),
+      lastAt: m['lastAt'] is Timestamp ? (m['lastAt'] as Timestamp).toDate() : null,
+      reads: {
+        for (final e in Map<String, dynamic>.from((m['reads'] as Map?) ?? {}).entries)
+          if (e.value is Timestamp) e.key: (e.value as Timestamp).toDate(),
+      },
+    );
+  }
+}
+
+/// A group chat message. [type] is 'text', 'system', 'money', 'request' or 'payment'.
+class ChatMessage {
+  final String id, type, text, senderId, senderName;
+  final Map<String, dynamic> data;
+  final DateTime createdAt;
+  const ChatMessage({
+    required this.id, required this.type, required this.text, required this.senderId,
+    required this.senderName, required this.data, required this.createdAt,
+  });
+
+  factory ChatMessage.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? <String, dynamic>{};
+    return ChatMessage(
+      id: d.id,
+      type: (m['type'] ?? 'text').toString(),
+      text: (m['text'] ?? '').toString(),
+      senderId: (m['senderId'] ?? '').toString(),
+      senderName: (m['senderName'] ?? '').toString(),
+      data: Map<String, dynamic>.from((m['data'] as Map?) ?? {}),
+      // Pending server timestamps read as null locally: show them as "now".
       createdAt: _t(m['createdAt']),
     );
   }

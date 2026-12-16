@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'env.dart';
+import 'services/contacts_service.dart';
 import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/setup_screen.dart';
@@ -58,7 +59,9 @@ class AuthGate extends StatelessWidget {
           if (snap.connectionState == ConnectionState.waiting) {
             return const Scaffold(body: Center(child: CircularProgressIndicator(color: PV.navy)));
           }
-          return snap.data != null ? const HomeScreen() : const OnboardingScreen();
+          if (snap.data == null) return const OnboardingScreen();
+          ContactsService.startAutoSync(); // quiet background contact sync (no prompts)
+          return const HomeScreen();
         },
       );
 }

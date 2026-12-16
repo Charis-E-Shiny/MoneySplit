@@ -5,9 +5,35 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function isMember(g) { return signedIn() && request.auth.uid in g.memberIds; }
 
+    // Profiles hold the user's phone number, so only the owner can read them.
     match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Contact-sync directory: /phones/{sha256 of E.164 number} -> {uid, name}.
+    // Lookups by exact hash only (get); listing the directory is not allowed.
+    // Only a number verified by SMS (the phone_number claim on the sign-in
+    // token) can be registered, and only under its own hash.
+    function ownsVerifiedPhone(h) {
+      return signedIn() && 'phone_number' in request.auth.token
+        && h == hashing.sha256(request.auth.token.phone_number).toHexString().lower();
+    }
+    match /phones/{hash} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if ownsVerifiedPhone(hash) && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Shared live-deals cache: any signed-in user may refresh it, at most once
+    // every 10 minutes, with a server timestamp and a bounded payload.
+    match /liveCache/{id} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn()
+        && request.resource.data.fetchedAt == request.time
+        && request.resource.data.deals is list && request.resource.data.deals.size() <= 12
+        && request.resource.data.tip is string && request.resource.data.tip.size() <= 400
+        && (resource == null || resource.data.fetchedAt < request.time - duration.value(10, 'm'));
     }
 
     match /groups/{gid} {
@@ -27,6 +53,13 @@ service cloud.firestore {
       }
       match /transactions/{tid} {
         allow read, write: if isMember(get(/databases/$(database)/documents/groups/$(gid)).data);
+      }
+      // Group chat: members read; members post as themselves; messages are immutable.
+      match /messages/{mid} {
+        allow read: if isMember(get(/databases/$(database)/documents/groups/$(gid)).data);
+        allow create: if isMember(getAfter(/databases/$(database)/documents/groups/$(gid)).data)
+                      && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if false;
       }
     }
   }

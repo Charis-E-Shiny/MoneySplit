@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'theme.dart';
 
 void toast(BuildContext c, String m) {
@@ -107,6 +109,40 @@ class OutlineBtn extends StatelessWidget {
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             if (leading != null) ...[leading!, const SizedBox(width: 12)],
             Text(label, style: bs(15, w: FontWeight.w600)),
+          ]),
+        ),
+      );
+}
+
+/// Standard blue Google button: white tile with the colour G, white label.
+class GoogleSignInButton extends StatelessWidget {
+  static const _blue = Color(0xFF4285F4);
+  final String label;
+  final VoidCallback? onPressed;
+  const GoogleSignInButton({super.key, this.label = 'Continue with Google', required this.onPressed});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: double.infinity,
+        height: 54,
+        child: ElevatedButton(
+          onPressed: onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: _blue, foregroundColor: Colors.white,
+            disabledBackgroundColor: _blue.withOpacity(0.6), disabledForegroundColor: Colors.white70,
+            padding: const EdgeInsets.all(4), elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          ),
+          child: Row(children: [
+            Container(
+              width: 46, height: 46, alignment: Alignment.center,
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+              child: SvgPicture.asset('assets/images/google_g.svg', width: 22, height: 22),
+            ),
+            Expanded(
+              child: Text(label, textAlign: TextAlign.center,
+                  style: GoogleFonts.roboto(fontSize: 15, fontWeight: FontWeight.w500, color: Colors.white)),
+            ),
+            const SizedBox(width: 46),
           ]),
         ),
       );

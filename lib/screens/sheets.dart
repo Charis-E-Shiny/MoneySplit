@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models.dart';
 import '../services/auth_service.dart';
+import '../services/contacts_service.dart';
 import '../services/db_service.dart';
+import '../services/payment_gateway.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'contact_picker_screen.dart';
 import 'group_screen.dart';
 import 'optimizer_screen.dart';
 
@@ -47,50 +52,13 @@ Widget _label(String t) => Padding(
     );
 
 // ---------------- create group ----------------
-void showCreateGroupSheet(BuildContext context) => _sheet(context, const _CreateGroup());
+/// Starts the WhatsApp-style flow: pick contacts, then name the group.
+void showCreateGroupSheet(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ContactPickerScreen()));
 
-class _CreateGroup extends StatefulWidget {
-  const _CreateGroup();
-  @override
-  State<_CreateGroup> createState() => _CreateGroupState();
-}
-
-class _CreateGroupState extends State<_CreateGroup> {
-  final _name = TextEditingController();
-  final _budget = TextEditingController();
-  String _cat = 'Travel';
-  bool _busy = false;
-
-  Future<void> _go() async {
-    if (_name.text.trim().isEmpty) return toast(context, 'Give your group a name.');
-    setState(() => _busy = true);
-    try {
-      final id = await Db.createGroup(_name.text, _cat, _num(_budget.text));
-      if (!mounted) return;
-      final nav = Navigator.of(context);
-      nav.pop();
-      nav.push(MaterialPageRoute(builder: (_) => GroupScreen(groupId: id)));
-    } catch (e) {
-      if (mounted) {
-        setState(() => _busy = false);
-        toast(context, e.toString());
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Create group', style: hs(22)),
-        _label('Group name'),
-        PvField(controller: _name, hint: 'Goa Trip, Flatmates, Office lunch'),
-        _label('Type'),
-        _chips(['Travel', 'Flatmates', 'Event', 'Daily'], _cat, (c) => setState(() => _cat = c)),
-        _label('Spending limit (optional)'),
-        PvField(controller: _budget, hint: '20000', prefixText: '₹ ', keyboard: TextInputType.number),
-        const SizedBox(height: 22),
-        PrimaryButton(label: 'Create group', loading: _busy, onPressed: _go),
-      ]);
-}
+/// Opens the contact picker to add people to [g].
+void showAddMembers(BuildContext context, Group g) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactPickerScreen(group: g)));
 
 // ---------------- join group ----------------
 void showJoinGroupSheet(BuildContext context) => _sheet(context, const _JoinGroup());
@@ -149,15 +117,30 @@ class _AddMoneyState extends State<_AddMoney> {
   bool _busy = false;
 
   Future<void> _go() async {
+    final amount = _num(_amt.text);
+    if (!amount.isFinite || amount <= 0) {
+      toast(context, 'Enter an amount greater than zero.');
+      return;
+    }
     setState(() => _busy = true);
+    var paymentId = '';
     try {
-      await Db.addMoney(widget.g.id, _num(_amt.text));
+      paymentId = await PaymentGateway.collect(
+        amount: amount,
+        description: 'Contribution to ${widget.g.name}',
+        email: Db.userEmail,
+        name: Db.userName,
+      );
+      await Db.addMoney(widget.g.id, amount, paymentId: paymentId);
       if (!mounted) return;
       Navigator.of(context).pop();
+      if (paymentId.isNotEmpty) toast(context, 'Payment successful (${inr(amount)}). Ref: $paymentId');
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        toast(context, e.toString());
+        toast(context, paymentId.isEmpty
+            ? e.toString()
+            : 'Payment $paymentId went through but could not be added to the pool: $e. Share this reference with your group admin.');
       }
     }
   }
@@ -170,10 +153,13 @@ class _AddMoneyState extends State<_AddMoney> {
         const SizedBox(height: 12),
         _chips(['500', '1000', '2000', '5000'], '', (v) => setState(() => _amt.text = v)),
         const SizedBox(height: 12),
-        Text('This records your contribution in the group ledger. Move the actual money to your group account/UPI separately.',
+        Text(
+            PaymentGateway.usesRazorpay
+                ? 'You\'ll pay securely with Razorpay (UPI, cards, netbanking). TEST MODE: no real money is charged.'
+                : 'This records your contribution in the group ledger. Move the actual money to your group account/UPI separately.',
             style: bs(12, c: PV.muted)),
         const SizedBox(height: 18),
-        PrimaryButton(label: 'Add to pool', loading: _busy, onPressed: _go),
+        PrimaryButton(label: PaymentGateway.usesRazorpay ? 'Pay with Razorpay' : 'Add to pool', loading: _busy, onPressed: _go),
       ]);
 }
 
@@ -292,6 +278,27 @@ class _SettingsState extends State<_Settings> {
           ),
         ]),
       ),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(
+          child: OutlineBtn(
+            label: 'Share',
+            leading: const Icon(Icons.share, size: 18),
+            onPressed: () => SharePlus.instance.share(ShareParams(text: inviteText(group: widget.g))),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlineBtn(
+            label: 'Add people',
+            leading: const Icon(Icons.person_add_alt, size: 18),
+            onPressed: () {
+              Navigator.of(context).pop();
+              showAddMembers(context, widget.g);
+            },
+          ),
+        ),
+      ]),
       if (admin) ...[
         _label('Spending limit'),
         PvField(controller: _budget, hint: '0', prefixText: '₹ ', keyboard: TextInputType.number),
@@ -337,7 +344,31 @@ void showProfileSheet(BuildContext context) {
           ]),
         ),
       ]),
-      const SizedBox(height: 22),
+      const SizedBox(height: 18),
+      StreamBuilder<String>(
+        stream: Db.myPhone(),
+        builder: (context, snap) {
+          final phone = snap.data ?? '';
+          return PvCard(
+            onTap: () {
+              Navigator.of(context).pop();
+              showPhoneSheet(context, current: phone);
+            },
+            child: Row(children: [
+              const Icon(Icons.phone_iphone, color: PV.navy),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(phone.isEmpty ? 'Verify your mobile number' : phone, style: hs(15)),
+                  Text(phone.isEmpty ? 'Lets friends find you from their contacts' : 'Verified · friends can find you', style: bs(12, c: phone.isEmpty ? PV.muted : PV.green)),
+                ]),
+              ),
+              const Icon(Icons.edit_outlined, size: 18, color: PV.muted),
+            ]),
+          );
+        },
+      ),
+      const SizedBox(height: 14),
       OutlineBtn(
         label: 'Sign out',
         leading: const Icon(Icons.logout, size: 18),
@@ -348,4 +379,126 @@ void showProfileSheet(BuildContext context) {
       ),
     ]),
   );
+}
+
+// ---------------- phone number (SMS verification) ----------------
+void showPhoneSheet(BuildContext context, {String current = ''}) => _sheet(context, _Phone(current));
+
+class _Phone extends StatefulWidget {
+  final String current;
+  const _Phone(this.current);
+  @override
+  State<_Phone> createState() => _PhoneState();
+}
+
+class _PhoneState extends State<_Phone> {
+  late final _num = TextEditingController(text: widget.current.startsWith('+91') ? widget.current.substring(3) : widget.current);
+  final _code = TextEditingController();
+  String? _verificationId, _e164;
+  int? _resendToken;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _num.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _fail(String msg) {
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = msg;
+    });
+  }
+
+  Future<void> _send({bool resend = false}) async {
+    final e164 = ContactsService.normalize(_num.text);
+    if (e164 == null) return _fail('Enter a valid mobile number.');
+    setState(() {
+      _busy = true;
+      _error = null;
+      _e164 = e164;
+    });
+    try {
+      await AuthService.sendPhoneCode(
+        e164,
+        resendToken: resend ? _resendToken : null,
+        codeSent: (id, token) {
+          if (!mounted) return;
+          setState(() {
+            _verificationId = id;
+            _resendToken = token;
+            _busy = false;
+          });
+        },
+        autoVerified: (cred) => _finish(cred), // Android read the SMS for us
+        failed: _fail,
+      );
+    } catch (e) {
+      _fail(AuthService.friendly(e));
+    }
+  }
+
+  Future<void> _verify() async {
+    if (_verificationId == null) return;
+    if (_code.text.trim().length < 6) return _fail('Enter the 6-digit code from the SMS.');
+    await _finish(AuthService.credential(_verificationId!, _code.text));
+  }
+
+  Future<void> _finish(PhoneAuthCredential cred) async {
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+    }
+    try {
+      final saved = await AuthService.linkPhone(cred);
+      unawaited(ContactsService.sync(refresh: true, askPermission: false).then((_) {}, onError: (_) {}));
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      toast(context, 'Verified $saved. Friends with your number can now add you to groups.');
+    } catch (e) {
+      _fail(e is PvError ? e.message : AuthService.friendly(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final codeStep = _verificationId != null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(codeStep ? 'Enter the code' : 'Verify your mobile number', style: hs(22)),
+      const SizedBox(height: 6),
+      Text(
+          codeStep
+              ? 'We sent a 6-digit code by SMS to $_e164.'
+              : 'We\'ll send a one-time code by SMS. Friends who have your number can then find you and add you to groups. '
+                  'Your number is never shown to other users; contact matching uses a one-way hash.',
+          style: bs(13, c: PV.muted)),
+      if (!codeStep) ...[
+        _label('Mobile number'),
+        PvField(controller: _num, hint: '98765 43210', prefixText: '+91 ', icon: Icons.phone_iphone, keyboard: TextInputType.phone),
+      ] else ...[
+        _label('Code'),
+        PvField(controller: _code, hint: '6-digit code', icon: Icons.sms_outlined, keyboard: TextInputType.number),
+        Row(children: [
+          TextButton(onPressed: _busy ? null : () => setState(() => _verificationId = null), child: const Text('Change number')),
+          const Spacer(),
+          TextButton(onPressed: _busy ? null : () => _send(resend: true), child: const Text('Resend code')),
+        ]),
+      ],
+      if (_error != null)
+        Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: const Color(0xFFFDE8E8), borderRadius: BorderRadius.circular(12)),
+          child: Text(_error!, style: bs(13, c: PV.red)),
+        ),
+      const SizedBox(height: 18),
+      PrimaryButton(label: codeStep ? 'Verify' : 'Send code', loading: _busy, onPressed: codeStep ? _verify : _send),
+    ]);
+  }
 }

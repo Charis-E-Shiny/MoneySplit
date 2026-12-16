@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import '../models.dart';
 import '../services/db_service.dart';
+import '../services/gemini.dart';
+import '../services/live_data.dart';
 import '../services/optimizer.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'approval_screen.dart';
+import 'discover_screen.dart' show openLink;
 
 class OptimizerScreen extends StatefulWidget {
   final Group group;
@@ -19,9 +22,44 @@ class OptimizerScreen extends StatefulWidget {
 }
 
 class _OptimizerScreenState extends State<OptimizerScreen> {
-  late final List<PayOption> _opts = Optimizer.compare(amount: widget.amount, category: widget.category);
+  late List<PayOption> _opts = Optimizer.compare(amount: widget.amount, category: widget.category);
   int _sel = 0;
   bool _busy = false;
+  bool _loadingOffers = false;
+  String? _offersNote;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOffers();
+  }
+
+  /// Looks up current card / UPI / wallet offers for this purchase via Gemini + Google Search.
+  Future<void> _loadOffers() async {
+    if (!Gemini.available) {
+      setState(() => _offersNote = 'Add a Gemini API key in .env to check live payment offers.');
+      return;
+    }
+    setState(() {
+      _loadingOffers = true;
+      _offersNote = null;
+    });
+    try {
+      final feed = await LiveData.offers(merchant: widget.merchant, category: widget.category, amount: widget.amount);
+      if (!mounted) return;
+      setState(() {
+        _opts = Optimizer.compare(amount: widget.amount, category: widget.category, offers: feed.offers);
+        _sel = 0;
+        _offersNote = feed.offers.isEmpty
+            ? 'No current offers found for this payment, so Direct UPI is the best option.'
+            : 'Live offers found with Google Search. Check the terms on each source before paying.';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _offersNote = 'Could not check live offers: $e');
+    } finally {
+      if (mounted) setState(() => _loadingOffers = false);
+    }
+  }
 
   Future<void> _request() async {
     setState(() => _busy = true);
@@ -94,6 +132,23 @@ class _OptimizerScreenState extends State<OptimizerScreen> {
               ]),
             ),
             sectionTitle('Compare Options', trailing: Pill('${_opts.length} Methods', fg: PV.muted, bg: PV.chip)),
+            if (_loadingOffers)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(children: [
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: PV.navy)),
+                  const SizedBox(width: 10),
+                  Text('Checking live card, UPI and wallet offers…', style: bs(12, c: PV.muted)),
+                ]),
+              )
+            else if (_offersNote != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(children: [
+                  Expanded(child: Text(_offersNote!, style: bs(12, c: PV.muted))),
+                  if (Gemini.available) IconButton(icon: const Icon(Icons.refresh, size: 20), onPressed: _loadOffers, tooltip: 'Check again'),
+                ]),
+              ),
             for (var i = 0; i < _opts.length; i++) _optionCard(i),
             if (short)
               Container(
@@ -111,7 +166,7 @@ class _OptimizerScreenState extends State<OptimizerScreen> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            child: PrimaryButton(label: 'Request Group Approval • ${inr(sel.effective)}', loading: _busy, onPressed: _request),
+            child: PrimaryButton(label: 'Request Group Approval • ${inr(sel.effective)}', loading: _busy, onPressed: _loadingOffers ? null : _request),
           ),
         ),
       ]),
@@ -137,7 +192,7 @@ class _OptimizerScreenState extends State<OptimizerScreen> {
                 Text(o.subtitle, style: bs(11, c: PV.muted)),
               ]),
             ),
-            if (o.isBest) const Pill('BEST VALUE'),
+            if (o.isBest && o.savings > 0) const Pill('BEST VALUE'),
           ]),
           const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Divider(height: 1)),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -150,6 +205,15 @@ class _OptimizerScreenState extends State<OptimizerScreen> {
               Text(inr(o.savings), style: hs(18, c: o.savings > 0 ? PV.green : PV.muted)),
             ]),
           ]),
+          if (o.sourceUrl.startsWith('http'))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => openLink(context, o.sourceUrl),
+                icon: const Icon(Icons.open_in_new, size: 14),
+                label: Text('Offer terms', style: bs(12, w: FontWeight.w600)),
+              ),
+            ),
         ]),
       ),
     );
